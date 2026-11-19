@@ -17,10 +17,19 @@ import (
 const (
 	subSkillsDir  = "skills"
 	subPluginsDir = "plugins"
-	subMCPDir     = "mcp"
+	// subMCPDir 是旧的 MCP 子资源容器：mcp/<name>.json，内容是提交格式的资源。
+	// 保留它只为让已发布的 Expert（如 nws-agent v1.0.5）仍可安装（ADR-047）。
+	subMCPDir = "mcp"
+	// subMCPsDir 是与 Runtime 落盘结构同构的 MCP 容器：mcps/mcp.<name>/mcp.json。
+	// 目录名就是 Runtime 的 capability id，内容是安装态配置（ADR-047）。
+	subMCPsDir = "mcps"
 
-	// subMCPExtension 是 MCP 子资源的形态：mcp/ 下一个完整的单 JSON 文件。
+	// subMCPExtension 是旧形态 mcp/ 下的文件后缀。
 	subMCPExtension = ".json"
+	// subMCPManifestName 是安装态 MCP 的权威文件，与 Runtime 落盘同名。
+	subMCPManifestName = "mcp.json"
+	// subMCPPrefix 是 Runtime 为 MCP 目录与 capability id 加的前缀。
+	subMCPPrefix = "mcp."
 	// subPluginManifestName 是 Plugin 子资源的权威索引，与独立 Plugin 同名。
 	subPluginManifestName = "apc-plugin.json"
 )
@@ -81,6 +90,23 @@ func validateSubResources(index map[string]Entry) error {
 			continue
 		}
 		seenMCPs[resource.Name] = file
+	}
+
+	// 安装态子资源：mcps/mcp.<name>/mcp.json，与 Runtime 的落盘结构完全一致。
+	// capability id 取目录名去掉 mcp. 前缀，与提交格式的 mcp/<name>.json 归一化后
+	// 参与同一条唯一性判断，避免同一个 MCP 以两种形态各装一份。
+	for _, root := range subResourceRoots(index, subMCPsDir) {
+		_, name, err := validateInstalledMCPSubResource(index, root)
+		if err != nil {
+			failures = append(failures, agentError("mcps sub-resource %q: %v", root, err))
+			continue
+		}
+		if previous, duplicate := seenMCPs[name]; duplicate {
+			failures = append(failures, agentError(
+				"mcp sub-resources %q and %q both provide %q", previous, root, name))
+			continue
+		}
+		seenMCPs[name] = root
 	}
 
 	if len(failures) > 0 {
@@ -204,9 +230,35 @@ func validateMCPSubResource(index map[string]Entry, file string) (domain.MCPReso
 	return resource, nil
 }
 
+// validateInstalledMCPSubResource 校验一个与 Runtime 落盘结构同构的 MCP 子资源：
+// mcps/mcp.<name>/mcp.json。目录名就是 Runtime 的 capability id，因此必须带 mcp.
+// 前缀且余下部分是 canonical Power name；文件内容是安装态配置而不是提交格式（ADR-047）。
+func validateInstalledMCPSubResource(index map[string]Entry, root string) (domain.InstalledMCPConfig, string, error) {
+	dirName, _ := splitChild(root, subMCPsDir)
+	if !strings.HasPrefix(dirName, subMCPPrefix) {
+		return domain.InstalledMCPConfig{}, "", fmt.Errorf(
+			"directory %q must start with %q to mirror the installed layout", dirName, subMCPPrefix)
+	}
+	name := strings.TrimPrefix(dirName, subMCPPrefix)
+	if !domain.IsCanonicalPowerName(name) {
+		return domain.InstalledMCPConfig{}, "", fmt.Errorf(
+			"name %q must be lowercase letters, digits and hyphens", name)
+	}
+	entry, ok := index[root+"/"+subMCPManifestName]
+	if !ok || entry.Directory {
+		return domain.InstalledMCPConfig{}, "", fmt.Errorf("requires %s as a regular file", subMCPManifestName)
+	}
+	config, err := domain.DecodeInstalledMCPConfigJSON(entry.Data)
+	if err != nil {
+		return domain.InstalledMCPConfig{}, "", err
+	}
+	return config, name, nil
+}
+
 // validateSubResourcePaths 校验子资源的形态与命名：skills/ 与 plugins/ 下只能有
-// 一层目录，mcp/ 下只能有一层 .json 普通文件；名字不得为空或以点号开头。
-// 目录名不承载身份，因此只要求安全字符集，比 canonical Power name 宽松。
+// 一层目录，mcp/ 下只能有一层 .json 普通文件，mcps/ 下只能有一层目录且每层必须带
+// mcp.json；名字不得为空或以点号开头。目录名不承载身份，因此只要求安全字符集，
+// 比 canonical Power name 宽松——MCP 的 mcps/ 目录是例外，它的名字就是 capability id。
 func validateSubResourcePaths(index map[string]Entry) error {
 	var failures []error
 
@@ -241,6 +293,31 @@ func validateSubResourcePaths(index map[string]Entry) error {
 		if !isSafeSubResourceName(strings.TrimSuffix(name, subMCPExtension)) {
 			failures = append(failures, agentError(
 				"sub-resource path %q has an invalid name", relative))
+		}
+	}
+
+	// 安装态 MCP：mcps/<mcp.dir>/mcp.json，目录名承载 capability id，文件是安装态配置。
+	for _, root := range subResourceRoots(index, subMCPsDir) {
+		if entry, ok := index[root]; ok && !entry.Directory {
+			failures = append(failures, agentError(
+				"sub-resource path %q must be a directory", root))
+			continue
+		}
+		dirName, _ := splitChild(root, subMCPsDir)
+		if !isSafeSubResourceName(dirName) {
+			failures = append(failures, agentError(
+				"sub-resource path %q has an invalid name %q", root, dirName))
+			continue
+		}
+		if entry, ok := index[root+"/"+subMCPManifestName]; !ok || entry.Directory {
+			failures = append(failures, agentError(
+				"sub-resource path %q requires %s as a regular file", root, subMCPManifestName))
+		}
+		for _, child := range childEntries(index, root) {
+			if index[child].Directory {
+				failures = append(failures, agentError(
+					"sub-resource path %q must not contain directories", child))
+			}
 		}
 	}
 
@@ -294,7 +371,7 @@ func isSafeSubResourceName(name string) bool {
 // isSubResourceRoot 判断根条目名是否为子资源容器目录。
 func isSubResourceRoot(name string) bool {
 	switch name {
-	case subSkillsDir, subPluginsDir, subMCPDir:
+	case subSkillsDir, subPluginsDir, subMCPDir, subMCPsDir:
 		return true
 	default:
 		return false

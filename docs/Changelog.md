@@ -1,3 +1,24 @@
+## 2026-11-19（Expert 的 MCP 子资源改与 Runtime 落盘结构同构）
+
+分类：契约变更（Agent 根闭集新增 `mcps/`；`internal/domain` 新增安装态 MCP 校验）
+
+用户需求：Expert 随包携带的 MCP 应当和 APM 把 MCP 安装到设备的目录结构完全一致，包括目录名；
+只有这样才能把已安装的 MCP 目录原样放进 Expert，也让 APM、using-apm 文档与设备实际状态三者对齐。
+
+解决方案或完成结果：
+
+- Agent 资源根新增 `mcps/`，形态为 `mcps/mcp.<name>/mcp.json`。目录名就是 Runtime 的 capability
+  id（`mcp.` 前缀 + 小写字母/数字/连字符），与 `bianbu_agent.mcp.managed.managed_mcp_id` 同构。
+- `mcp.json` 使用**安装态**契约而不是提交格式：`display_name`、`transport`（`stdio` /
+  `streamable-http` / `sse`）、`timeout_seconds`、`startup_timeout_seconds`，加 `url`（可选
+  `headers`）或 `command`（可选 `args`/`env`）；没有 `definition` 包裹，`schema_version` 省略或
+  为 1。新增 `domain.DecodeInstalledMCPConfigJSON` 做闭集与判别联合校验
+  （[ADR-047](ivory-tower/adr/ADR-047-mirror-installed-mcp-layout-in-expert-packages.md)）。
+- 旧的 `mcp/<name>.json`（提交格式）继续接受，仅服务已发布资源（如 nws-agent v1.0.5）；新资源
+  不应使用。同一个 MCP 同时以两种形态出现时整份资源校验失败。
+- `agent.mcps` 可写注册名（`nws`）或 Runtime 安装 id（`mcp.nws`），APM 仍不校验其与目录的一致性。
+- 同步 `docs/power-template/agent.md`、`using-apm` 与 ADR-046 的取代说明。
+
 ## 2026-10-20（放宽 Expert 校验：Agent 可携带独有的 Skill / Plugin / MCP 子资源）
 
 分类：契约变更（Agent 根闭集扩展；`internal/skillartifact` 新增）

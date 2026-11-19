@@ -4,6 +4,10 @@
 - Date：2026-10-20
 - Decision Makers：liangjunzhao
 
+> 局部被取代（2026-11-19）：MCP 子资源的形态改由 [ADR-047](ADR-047-mirror-installed-mcp-layout-in-expert-packages.md)
+> 规定为与 Runtime 落盘同构的 `mcps/mcp.<name>/mcp.json`（安装态配置）；本文的 `mcp/<name>.json`
+> 降级为仅服务已发布资源的兼容形态。Skill 与 Plugin 子资源不受影响。
+
 ## Context
 
 Agent（Expert）资源的权威 content 是确定性 `.tar.gz`，其根闭集被

@@ -75,8 +75,9 @@ func Validate(entries []Entry, ref *domain.PowerRef) (Snapshot, error) {
 				if !entry.Directory {
 					failures = append(failures, agentError("root entry assets must be a directory"))
 				}
-			case subSkillsDir, subPluginsDir, subMCPDir:
-				// Agent 可以携带只属于自己的 Skill、Plugin 与 MCP（ADR-046）。
+			case subSkillsDir, subPluginsDir, subMCPDir, subMCPsDir:
+				// Agent 可以携带只属于自己的 Skill、Plugin 与 MCP（ADR-046/ADR-047）：
+				// mcps/ 是与 Runtime 落盘同构的容器，mcp/ 为向后兼容的旧形态。
 				if !entry.Directory {
 					failures = append(failures, agentError("root entry %s must be a directory", entry.Path))
 				}

@@ -404,3 +404,81 @@ func TestValidateRejectsSubResourceContainerFileWithoutDirectoryEntry(t *testing
 		t.Fatalf("Validate() error = %v, want the file-shaped container rejected", err)
 	}
 }
+
+// subInstalledMCPJSON 是 Runtime 落盘形态的 mcp.json：没有 identity 与 definition，
+// transport 用 streamable-http（ADR-047）。
+const subInstalledMCPJSON = `{
+  "display_name": "%NAME%",
+  "transport": "streamable-http",
+  "timeout_seconds": 30.0,
+  "startup_timeout_seconds": 120.0,
+  "url": "https://example.com/mcp"
+}`
+
+// addInstalledMCP 在 mcps/<dir>/mcp.json 加入一个安装态 MCP 子资源。
+func addInstalledMCP(entries []agentartifact.Entry, dir, name string) []agentartifact.Entry {
+	entries = withDir(entries, "mcps")
+	entries = withDir(entries, "mcps/"+dir)
+	return withFile(entries, "mcps/"+dir+"/mcp.json",
+		strings.ReplaceAll(subInstalledMCPJSON, "%NAME%", name))
+}
+
+func TestValidateAcceptsInstalledMCPSubResource(t *testing.T) {
+	// 与设备上 <root>/mcps/mcp.<name>/mcp.json 同构，目录名即 capability id。
+	entries := addInstalledMCP(newSubResourceEntries(), "mcp.probe", "probe")
+
+	snapshot, err := agentartifact.Validate(entries, nil)
+	if err != nil {
+		t.Fatalf("Validate() error = %v, want the installed-form MCP accepted", err)
+	}
+	if snapshot.FileCount != 2 {
+		t.Fatalf("FileCount = %d, want 2 (agent.yaml + mcp.json)", snapshot.FileCount)
+	}
+}
+
+func TestValidateRejectsInstalledMCPDirectoryWithoutPrefix(t *testing.T) {
+	entries := withDir(newSubResourceEntries(), "mcps")
+	entries = withDir(entries, "mcps/probe")
+	entries = withFile(entries, "mcps/probe/mcp.json",
+		strings.ReplaceAll(subInstalledMCPJSON, "%NAME%", "probe"))
+
+	_, err := agentartifact.Validate(entries, nil)
+	if err == nil || !strings.Contains(err.Error(), `must start with "mcp."`) {
+		t.Fatalf("Validate() error = %v, want the missing mcp. prefix rejected", err)
+	}
+}
+
+func TestValidateRejectsInstalledMCPWithoutManifest(t *testing.T) {
+	entries := withDir(newSubResourceEntries(), "mcps")
+	entries = withDir(entries, "mcps/mcp.probe")
+
+	_, err := agentartifact.Validate(entries, nil)
+	if err == nil || !strings.Contains(err.Error(), "requires mcp.json") {
+		t.Fatalf("Validate() error = %v, want the missing mcp.json rejected", err)
+	}
+}
+
+func TestValidateRejectsInstalledMCPSubmissionTransport(t *testing.T) {
+	// http 是提交侧的名字；安装态必须是 streamable-http/sse/stdio。
+	body := `{"display_name":"probe","transport":"http","url":"https://example.com/mcp"}`
+	entries := withDir(newSubResourceEntries(), "mcps")
+	entries = withDir(entries, "mcps/mcp.probe")
+	entries = withFile(entries, "mcps/mcp.probe/mcp.json", body)
+
+	_, err := agentartifact.Validate(entries, nil)
+	if err == nil || !strings.Contains(err.Error(), "streamable-http") {
+		t.Fatalf("Validate() error = %v, want the submission transport rejected", err)
+	}
+}
+
+func TestValidateRejectsSameMCPInBothForms(t *testing.T) {
+	// 同一个 MCP 不能既以旧形态 mcp/<n>.json 又以 mcps/mcp.<n>/ 出现。
+	entries := withDir(newSubResourceEntries(), "mcp")
+	entries = withFile(entries, "mcp/probe.json", mcpJSON("probe"))
+	entries = addInstalledMCP(entries, "mcp.probe", "probe")
+
+	_, err := agentartifact.Validate(entries, nil)
+	if err == nil || !strings.Contains(err.Error(), "both provide") {
+		t.Fatalf("Validate() error = %v, want the duplicate MCP rejected", err)
+	}
+}

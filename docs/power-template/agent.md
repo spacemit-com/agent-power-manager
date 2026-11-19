@@ -1,6 +1,6 @@
 # Agent 模板
 
-Agent 提交对象是**资源根目录**，APM 把整棵树打包为确定性 `.tar.gz`；目录根闭集为必需普通文件 `agent.yaml`，以及四个可选目录 `assets/`、`skills/`、`plugins/`、`mcp/`。不接受单个原始 `agent.yaml`、用户预制归档或远程 URL。字段源为 `agent_yaml_配置模板_V0.5.yaml`。
+Agent 提交对象是**资源根目录**，APM 把整棵树打包为确定性 `.tar.gz`；目录根闭集为必需普通文件 `agent.yaml`，以及可选目录 `assets/`、`skills/`、`plugins/`、`mcps/` 与仅作向后兼容的 `mcp/`。不接受单个原始 `agent.yaml`、用户预制归档或远程 URL。字段源为 `agent_yaml_配置模板_V0.5.yaml`。
 
 ```text
 bibit-edge-assistant/
@@ -11,8 +11,11 @@ bibit-edge-assistant/
 │   └── <skill-name>/           #   一个完整 Skill：SKILL.md + skill-card.md + …
 ├── plugins/                    # 可选：只属于本 Agent 的 Plugin
 │   └── <plugin-name>/          #   一个完整 APC Plugin：apc-plugin.json + skills/…
-└── mcp/                        # 可选：只属于本 Agent 的 MCP
-    └── <mcp-name>.json         #   一个完整 MCP 资源（单 JSON 文件）
+├── mcps/                       # 可选：只属于本 Agent 的 MCP（与 Runtime 落盘同构）
+│   └── mcp.<mcp-name>/         #   目录名即 Runtime capability id
+│       └── mcp.json            #   安装态配置：display_name + transport + 超时 + url/command
+└── mcp/                        # 已弃用：旧形态，仅保留给已发布资源
+    └── <mcp-name>.json         #   提交格式的完整 MCP 资源
 ```
 
 子资源用于「配套能力随 Agent 一起交付」：使用者安装这个 Agent 就得到完整可用的能力组合，
@@ -78,15 +81,15 @@ agent:
 约束：
 
 - 输入必须是资源根**目录**；`validate`/`submit` 不接受单个 `agent.yaml` 文件、预制 `.tar.gz` 或符号链接。
-- 根闭集为必需普通文件 `agent.yaml` 与可选目录 `assets/`、`skills/`、`plugins/`、`mcp/`，不允许其它根条目；这些目录内只允许普通文件与目录；归档根不额外包裹 `<name>/` 版本目录。
-- 子资源的**身份取自其内部内容**，不取目录名：Skill 看 `SKILL.md` frontmatter 的 `name`/`version`，Plugin 看 `apc-plugin.json`，MCP 看 JSON 内的 `name`/`version`。目录名只是容器（须非空、不以点号开头），因此可以把独立资源目录原样拷入。
-- 每个子资源必须自洽：`skills/<n>/` 必须有 `SKILL.md` 与 `skill-card.md`；`plugins/<n>/` 必须有 `apc-plugin.json`，且其声明的 `skills/` 子树必须齐全、不得出现未声明目录；`mcp/<n>.json` 必须是可解码的完整 MCP 资源。缺任何一项都会让整份资源校验失败。
-- 同一类型内身份唯一：不能有两个同名 Skill、两个同名 Plugin 或两个同名 MCP；不同类型可以同名（Skill `demo` 与 MCP `demo` 可共存）。
-- 子资源内的 Skill/Plugin/MCP 遵循各自类型的完整 v2 提交规则（展示字段必填等），与独立提交同源。
+- 根闭集为必需普通文件 `agent.yaml` 与可选目录 `assets/`、`skills/`、`plugins/`、`mcps/`、`mcp/`，不允许其它根条目；这些目录内只允许普通文件与目录；归档根不额外包裹 `<name>/` 版本目录。`mcps/` 是当前形态，`mcp/` 仅为已发布资源保留（[ADR-047](../ivory-tower/adr/ADR-047-mirror-installed-mcp-layout-in-expert-packages.md)）。
+- 子资源的**身份取自其内部内容**，不取目录名：Skill 看 `SKILL.md` frontmatter 的 `name`/`version`，Plugin 看 `apc-plugin.json`。目录名只是容器（须非空、不以点号开头），因此可以把独立资源目录原样拷入。**MCP 是唯一例外**：`mcps/mcp.<name>/` 的目录名就是 Runtime capability id（`mcp.` 前缀 + 小写字母/数字/连字符），`mcp.json` 只携带 `display_name` 等连接信息。
+- 每个子资源必须自洽：`skills/<n>/` 必须有 `SKILL.md` 与 `skill-card.md`；`plugins/<n>/` 必须有 `apc-plugin.json`，且其声明的 `skills/` 子树必须齐全、不得出现未声明目录；`mcps/mcp.<n>/mcp.json` 必须是可解码的安装态配置（`transport` 为 `stdio`/`streamable-http`/`sse`，`url` 与 `command` 互斥，超时为正数，`schema_version` 省略或为 1）；旧形态 `mcp/<n>.json` 必须是可解码的完整提交版 MCP 资源。缺任何一项都会让整份资源校验失败。
+- 同一类型内身份唯一：不能有两个同名 Skill、两个同名 Plugin 或两个同名 MCP；同一个 MCP 也不能同时以 `mcps/mcp.<n>/` 与 `mcp/<n>.json` 两种形态出现。不同类型可以同名（Skill `demo` 与 MCP `demo` 可共存）。
+- 子资源内的 Skill/Plugin 遵循各自类型的完整 v2 提交规则（展示字段必填等），与独立提交同源；MCP 子资源遵循 Runtime 的安装态契约，不是提交格式。
 - 既有安全规则对子资源继续生效：不允许可执行文件、嵌套归档、symlink 或特殊文件，单文件 ≤ 10 MiB、总量 ≤ 100 MiB、深度 ≤ 16、路径 ≤ 255 字节。
 - 子资源计入 Agent 归档体积，整份上传仍受 20 MiB 与 100× 解包倍率约束；配套资源较多时需要自行裁剪。
-- 安装后 `skills/`、`plugins/`、`mcp/` 原样保留在 `agents/<agent.name>/` 下，APM 不会把它们拆到 Bibit 全局目录。
-- `agent.skills` / `agent.mcps` 仍是原样透传的扩展字段，APM **不校验**它们与 `skills/`、`mcp/` 目录是否一一对应。
+- 安装后 `skills/`、`plugins/`、`mcps/`（或旧的 `mcp/`）原样保留在 `agents/<agent.name>/` 下，APM 不会把它们拆到 Bibit 全局目录。
+- `agent.skills` / `agent.mcps` 仍是原样透传的扩展字段，APM **不校验**它们与 `skills/`、`mcps/` 目录是否一一对应。`agent.mcps` 可写注册名（`nws`）或 Runtime 安装 id（`mcp.nws`），Runtime 两者都解析。
 - 单文档，所有 mapping 键为字符串且无重复，根与 `agent` 均为 mapping。
 - 必填字段：整数 `schema_version: 2`；`agent.id`/`agent.name`/`agent.version`/`agent.description`/`agent.soul` 均为 trim 后非空字符串；`agent.name_zh`/`agent.name_en`/`agent.description_zh` 提交时必填，仅用于 APC 前端展示（`name` 仍是调用名与默认英文名）。`agent.description` 与 `agent.description_zh` 均不超过 500 个 UTF-16 码元（[ADR-042](../ivory-tower/adr/ADR-042-cap-description-length-to-apc-server-limit.md)）。
 - `agent.zh_name` 已更名为 `agent.name_zh`；旧键会被显式拒绝，不会静默忽略。
